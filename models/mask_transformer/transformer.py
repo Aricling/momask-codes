@@ -13,6 +13,9 @@ from copy import deepcopy
 from functools import partial
 from models.mask_transformer.tools import *
 from torch.distributions.categorical import Categorical
+from utils.lora_util import apply_lora_attn_mlp, init_finetuned_clip_and_freeze
+import z_config
+
 
 class InputProcess(nn.Module):
     def __init__(self, input_feats, latent_dim):
@@ -139,6 +142,8 @@ class MaskTransformer(nn.Module):
 
         self.apply(self.__init_weights)
 
+        self.x_motion_proj_layer = nn.Linear(in_features=7*32, out_features=512)
+
         '''
         Preparing frozen weights
         '''
@@ -146,10 +151,50 @@ class MaskTransformer(nn.Module):
         if self.cond_mode == 'text':
             print('Loading CLIP...')
             self.clip_version = clip_version
-            self.clip_model = self.load_and_freeze_clip(clip_version)
+            # self.clip_model = self.load_and_freeze_clip(clip_version)
+            self.clip_model = self.load_ori_clip(self.clip_version)
+            self.clip_model = apply_lora_attn_mlp(self.clip_model, encoder_type='text', mlp=True, attn=True)
+            self.clip_model, self.clip_model_avg = init_finetuned_clip_and_freeze(self.clip_model)
+            self.encode_text = self.clip_encode_text
 
         self.noise_schedule = cosine_schedule
 
+    def clip_encode_text(self, raw_text):
+        device = next(self.parameters()).device
+        max_text_len = 75 
+        if max_text_len is not None:
+            default_context_length = 77
+            context_length = max_text_len + 2 # start_token + 20 + end_token
+            assert context_length <= default_context_length
+            texts, texts_tokens = clip.tokenize(raw_text, context_length=context_length, truncate=True) # [bs, context_length] # if n_tokens > context_length -> will truncate
+            texts_lens_list = [len(text_token) for text_token in texts_tokens]
+            texts_tokens_padded=torch.zeros([texts.shape[0], default_context_length], dtype=texts.dtype, device=texts.device)
+            for i, text_tokens in enumerate(texts_tokens):
+                texts_tokens_padded[i, :texts_lens_list[i]] = torch.tensor(text_tokens)
+
+        else:
+            texts = clip.tokenize(raw_text, truncate=True).to(device) # [bs, context_length] # if n_tokens > 77 -> will truncate
+
+        texts = texts.to(device)
+        texts_tokens_padded = texts_tokens_padded.to(device)
+
+        if z_config.get_diy_config().model.use_avg_clip_model:
+            (x_new, x_motion_proj, sen_emb) = self.clip_model_avg.encode_text(
+                texts, texts_lens_list=texts_lens_list, return_motion_proj=True
+            )
+        else:
+            (x_new, x_motion_proj, sen_emb) = self.clip_model.encode_text(
+                texts, texts_lens_list=texts_lens_list, return_motion_proj=True
+            )
+        x_new, x_motion_proj = x_new.float(), x_motion_proj.float()
+
+        return x_new, texts_lens_list, x_motion_proj, sen_emb
+    
+    def load_ori_clip(self, clip_version):
+        clip_model, clip_preprocess = clip.load(clip_version, device='cpu',
+                                                jit=False)  # Must set jit=False for training
+        return clip_model
+    
     def load_and_freeze_token_emb(self, codebook):
         '''
         :param codebook: (c, d)
@@ -178,24 +223,16 @@ class MaskTransformer(nn.Module):
     def load_and_freeze_clip(self, clip_version):
         clip_model, clip_preprocess = clip.load(clip_version, device='cpu',
                                                 jit=False)  # Must set jit=False for training
-        # Added support for cpu
-        if str(self.opt.device) != "cpu":
-            clip.model.convert_weights(
-                clip_model)  # Actually this line is unnecessary since clip by default already on float16
-            # Date 0707: It's necessary, only unecessary when load directly to gpu. Disable if need to run on cpu
-
-        # Freeze CLIP weights
-        clip_model.eval()
-        for p in clip_model.parameters():
-            p.requires_grad = False
 
         return clip_model
 
-    def encode_text(self, raw_text):
-        device = next(self.parameters()).device
-        text = clip.tokenize(raw_text, truncate=True).to(device)
-        feat_clip_text = self.clip_model.encode_text(text).float()
-        return feat_clip_text
+    # def encode_text(self, raw_text):
+    #     device = next(self.parameters()).device
+    #     enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(raw_text)  ## [bs, 49, 7, 32],如果使用cls_token第二维就是29
+    #     x_motion_proj_emb = self.x_motion_proj_layer(x_motion_proj.reshape(*x_motion_proj.shape[:2], -1))
+    #     enc_text = torch.cat((sen_emb, x_motion_proj_emb), dim=1)
+    #     feat_clip_text = enc_text
+    #     return feat_clip_text
 
     def mask_cond(self, cond, force_mask=False):
         bs, d =  cond.shape
@@ -257,7 +294,7 @@ class MaskTransformer(nn.Module):
         force_mask = False
         if self.cond_mode == 'text':
             with torch.no_grad():
-                cond_vector = self.encode_text(y)
+                enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(y)
         elif self.cond_mode == 'action':
             cond_vector = self.enc_action(y).to(device).float()
         elif self.cond_mode == 'uncond':
@@ -344,7 +381,7 @@ class MaskTransformer(nn.Module):
 
         if self.cond_mode == 'text':
             with torch.no_grad():
-                cond_vector = self.encode_text(conds)
+                enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(conds)
         elif self.cond_mode == 'action':
             cond_vector = self.enc_action(conds).to(device)
         elif self.cond_mode == 'uncond':

@@ -20,6 +20,9 @@ from utils.paramUtil import t2m_kinematic_chain, kit_kinematic_chain
 from data.t2m_dataset import Text2MotionDataset
 from motion_loaders.dataset_motion_loader import get_dataset_motion_loader
 from models.t2m_eval_wrapper import EvaluatorModelWrapper
+import z_config
+import yaml
+from types import SimpleNamespace
 
 
 def plot_t2m(data, save_dir, captions, m_lengths):
@@ -55,6 +58,14 @@ def load_vq_model():
     print(f'Loading VQ Model {opt.vq_name}')
     return vq_model, vq_opt
 
+def namespace_to_dict(ns):
+    if isinstance(ns, SimpleNamespace):
+        return {k: namespace_to_dict(v) for k, v in vars(ns).items()}
+    elif isinstance(ns, dict):
+        return {k: namespace_to_dict(v) for k, v in ns.items()}
+    else:
+        return ns
+
 if __name__ == '__main__':
     parser = TrainT2MOptions()
     opt = parser.parse()
@@ -73,6 +84,16 @@ if __name__ == '__main__':
     # os.makedirs(opt.meta_dir, exist_ok=True)
     os.makedirs(opt.eval_dir, exist_ok=True)
     os.makedirs(opt.log_dir, exist_ok=True)
+
+    z_config.init_diy_config()
+    cfg=z_config.get_diy_config()
+    config_path = os.path.join(opt.save_root, 'config.yaml')
+    if os.path.exists(config_path) and not cfg.overwrite_config:
+        raise ValueError(f"Config file already exists at {config_path} and overwrite is not enabled.")
+    else:
+        with open(config_path, 'w') as f:
+            cfg_dict=namespace_to_dict(cfg)
+            yaml.safe_dump(cfg_dict, f, sort_keys=False)
 
     if opt.dataset_name == 't2m':
         opt.data_root = './dataset/HumanML3D'

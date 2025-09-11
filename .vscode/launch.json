@@ -1,0 +1,29 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Train:train_t2m_transformer",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "train_t2m_transformer.py",
+            "console": "integratedTerminal",
+            "python": "/home/mengqing/anaconda3/envs/momask/bin/python",
+            "args": [
+                "--name", "mtrans_test",
+                "--gpu_id", "4",
+                "--dataset_name", "t2m",
+                "--batch_size", "64",
+                "--vq_name", "rvq_nq6_dc512_nc512_noshare_qdp0.2"
+            ],
+            "cwd": "${workspaceFolder}",
+            "justMyCode": true,
+            "env": {
+                "LD_LIBRARY_PATH": "/home/mengqing/anaconda3/envs/momask/lib:$LD_LIBRARY_PATH",
+                "PATH": "/home/mengqing/anaconda3/envs/momask/bin:$PATH"
+            }
+          }
+    ]
+}
