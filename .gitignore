@@ -3,3 +3,4 @@ checkpoints
 editing
 generation
 dataset/HumanML3D
+log/*
