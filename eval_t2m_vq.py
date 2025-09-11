@@ -13,6 +13,7 @@ import warnings
 warnings.filterwarnings('ignore')
 import numpy as np
 from utils.word_vectorizer import WordVectorizer
+os.environ['OMP_NUM_THREADS'] = '8'
 
 def load_vq_model(vq_opt, which_epoch):
     # opt_path = pjoin(opt.checkpoints_dir, opt.dataset_name, opt.vq_name, 'opt.txt')
