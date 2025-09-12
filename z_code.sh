@@ -11,10 +11,10 @@ python train_vq.py \
     --gamma 0.05
 
 ## 训练masked transformer启动命令
-python train_t2m_transformer.py --name mtrans_ori --gpu_id 4 --dataset_name t2m --batch_size 64 --vq_name rvq_nq6_dc512_nc512_noshare_qdp0.2
+python train_t2m_transformer.py --name mtrans_wi_clip_on_VAE --gpu_id 6 --dataset_name t2m --batch_size 64 --vq_name rvq_nq6_dc512_nc512_noshare_qdp0.2
 
 ## 训练Residual Transformer启动命令
-python train_res_transformer.py --name rtrans_ori  --gpu_id 7 --dataset_name t2m --batch_size 64 --vq_name rvq_nq6_dc512_nc512_noshare_qdp0.2 --cond_drop_prob 0.2 --share_weight
+python train_res_transformer.py --name rtrans_wi_clip_on_VAE  --gpu_id 7 --dataset_name t2m --batch_size 64 --vq_name rvq_nq6_dc512_nc512_noshare_qdp0.2 --cond_drop_prob 0.2 --share_weight
 
 
 ###### 评估

@@ -24,6 +24,24 @@
                 "LD_LIBRARY_PATH": "/home/mengqing/anaconda3/envs/momask/lib:$LD_LIBRARY_PATH",
                 "PATH": "/home/mengqing/anaconda3/envs/momask/bin:$PATH"
             }
+          },
+          {
+            "name": "Train Res Transformer (rtrans_wi_clip_on_VAE)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "train_res_transformer.py",
+            "console": "integratedTerminal",
+            "python": "/home/mengqing/anaconda3/envs/momask/bin/python",
+            "args": [
+              "--name", "rtrans_test",
+              "--gpu_id", "7",
+              "--dataset_name", "t2m",
+              "--batch_size", "64",
+              "--vq_name", "rvq_nq6_dc512_nc512_noshare_qdp0.2",
+              "--cond_drop_prob", "0.2",
+              "--share_weight"
+            ],
+            "cwd": "${workspaceFolder}"
           }
     ]
 }

@@ -16,6 +16,8 @@ from utils.fixseed import fixseed
 
 import numpy as np
 
+import z_config
+
 def load_vq_model(vq_opt):
     # opt_path = pjoin(opt.checkpoints_dir, opt.dataset_name, opt.vq_name, 'opt.txt')
     vq_model = RVQVAE(vq_opt,
@@ -94,6 +96,8 @@ if __name__ == '__main__':
     torch.autograd.set_detect_anomaly(True)
 
     dim_pose = 251 if opt.dataset_name == 'kit' else 263
+
+    z_config.init_diy_config()
 
     # out_dir = pjoin(opt.check)
     root_dir = pjoin(opt.checkpoints_dir, opt.dataset_name, opt.name)

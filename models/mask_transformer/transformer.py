@@ -235,11 +235,11 @@ class MaskTransformer(nn.Module):
     #     return feat_clip_text
 
     def mask_cond(self, cond, force_mask=False):
-        bs, d =  cond.shape
+        bs, L, d =  cond.shape
         if force_mask:
             return torch.zeros_like(cond)
         elif self.training and self.cond_drop_prob > 0.:
-            mask = torch.bernoulli(torch.ones(bs, device=cond.device) * self.cond_drop_prob).view(bs, 1)
+            mask = torch.bernoulli(torch.ones(bs, device=cond.device) * self.cond_drop_prob).view(bs, 1, 1)
             return cond * (1. - mask)
         else:
             return cond
@@ -262,17 +262,17 @@ class MaskTransformer(nn.Module):
         # (b, seqlen, d) -> (seqlen, b, latent_dim)
         x = self.input_process(x)
 
-        cond = self.cond_emb(cond).unsqueeze(0) #(1, b, latent_dim)
+        cond = self.cond_emb(cond).permute(1,0,2)
 
         x = self.position_enc(x)
         xseq = torch.cat([cond, x], dim=0) #(seqlen+1, b, latent_dim)
 
-        padding_mask = torch.cat([torch.zeros_like(padding_mask[:, 0:1]), padding_mask], dim=1) #(b, seqlen+1)
+        padding_mask = torch.cat([torch.zeros_like(padding_mask[:, 0:1].repeat(1, 50)), padding_mask], dim=1) #(b, seqlen+1)
         # print(xseq.shape, padding_mask.shape)
 
         # print(padding_mask.shape, xseq.shape)
 
-        output = self.seqTransEncoder(xseq, src_key_padding_mask=padding_mask)[1:] #(seqlen, b, e)
+        output = self.seqTransEncoder(xseq, src_key_padding_mask=padding_mask)[50:] #(seqlen, b, e)
         logits = self.output_process(output) #(seqlen, b, e) -> (b, ntoken, seqlen)
         return logits
 
@@ -295,6 +295,8 @@ class MaskTransformer(nn.Module):
         if self.cond_mode == 'text':
             with torch.no_grad():
                 enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(y)
+                x_motion_proj_emb = self.x_motion_proj_layer(x_motion_proj.reshape(*x_motion_proj.shape[:2], -1))
+                cond_vector = torch.cat((sen_emb, x_motion_proj_emb), dim=1)
         elif self.cond_mode == 'action':
             cond_vector = self.enc_action(y).to(device).float()
         elif self.cond_mode == 'uncond':
@@ -382,6 +384,8 @@ class MaskTransformer(nn.Module):
         if self.cond_mode == 'text':
             with torch.no_grad():
                 enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(conds)
+                x_motion_proj_emb = self.x_motion_proj_layer(x_motion_proj.reshape(*x_motion_proj.shape[:2], -1))
+                cond_vector = torch.cat((sen_emb, x_motion_proj_emb), dim=1)
         elif self.cond_mode == 'action':
             cond_vector = self.enc_action(conds).to(device)
         elif self.cond_mode == 'uncond':
@@ -735,20 +739,25 @@ class ResidualTransformer(nn.Module):
         self.apply(self.__init_weights)
         self.shared_codebook = shared_codebook
         self.share_weight = share_weight
-
+        
+        self.x_motion_proj_layer = nn.Linear(in_features=7*32, out_features=512)
         if self.cond_mode == 'text':
             print('Loading CLIP...')
             self.clip_version = clip_version
-            self.clip_model = self.load_and_freeze_clip(clip_version)
+            # self.clip_model = self.load_and_freeze_clip(clip_version)
+            self.clip_model = self.load_ori_clip(self.clip_version)
+            self.clip_model = apply_lora_attn_mlp(self.clip_model, encoder_type='text', mlp=True, attn=True)
+            self.clip_model, self.clip_model_avg = init_finetuned_clip_and_freeze(self.clip_model)
+            self.encode_text = self.clip_encode_text
 
     # def
 
     def mask_cond(self, cond, force_mask=False):
-        bs, d =  cond.shape
+        bs, L, d =  cond.shape
         if force_mask:
             return torch.zeros_like(cond)
         elif self.training and self.cond_drop_prob > 0.:
-            mask = torch.bernoulli(torch.ones(bs, device=cond.device) * self.cond_drop_prob).view(bs, 1)
+            mask = torch.bernoulli(torch.ones(bs, device=cond.device) * self.cond_drop_prob).view(bs, 1, 1)
             return cond * (1. - mask)
         else:
             return cond
@@ -781,11 +790,47 @@ class ResidualTransformer(nn.Module):
 
         return clip_model
 
-    def encode_text(self, raw_text):
+    # def encode_text(self, raw_text):
+    #     device = next(self.parameters()).device
+    #     text = clip.tokenize(raw_text, truncate=True).to(device)
+    #     feat_clip_text = self.clip_model.encode_text(text).float()
+    #     return feat_clip_text
+
+    def clip_encode_text(self, raw_text):
         device = next(self.parameters()).device
-        text = clip.tokenize(raw_text, truncate=True).to(device)
-        feat_clip_text = self.clip_model.encode_text(text).float()
-        return feat_clip_text
+        max_text_len = 75 
+        if max_text_len is not None:
+            default_context_length = 77
+            context_length = max_text_len + 2 # start_token + 20 + end_token
+            assert context_length <= default_context_length
+            texts, texts_tokens = clip.tokenize(raw_text, context_length=context_length, truncate=True) # [bs, context_length] # if n_tokens > context_length -> will truncate
+            texts_lens_list = [len(text_token) for text_token in texts_tokens]
+            texts_tokens_padded=torch.zeros([texts.shape[0], default_context_length], dtype=texts.dtype, device=texts.device)
+            for i, text_tokens in enumerate(texts_tokens):
+                texts_tokens_padded[i, :texts_lens_list[i]] = torch.tensor(text_tokens)
+
+        else:
+            texts = clip.tokenize(raw_text, truncate=True).to(device) # [bs, context_length] # if n_tokens > 77 -> will truncate
+
+        texts = texts.to(device)
+        texts_tokens_padded = texts_tokens_padded.to(device)
+
+        if z_config.get_diy_config().model.use_avg_clip_model:
+            (x_new, x_motion_proj, sen_emb) = self.clip_model_avg.encode_text(
+                texts, texts_lens_list=texts_lens_list, return_motion_proj=True
+            )
+        else:
+            (x_new, x_motion_proj, sen_emb) = self.clip_model.encode_text(
+                texts, texts_lens_list=texts_lens_list, return_motion_proj=True
+            )
+        x_new, x_motion_proj = x_new.float(), x_motion_proj.float()
+
+        return x_new, texts_lens_list, x_motion_proj, sen_emb
+    
+    def load_ori_clip(self, clip_version):
+        clip_model, clip_preprocess = clip.load(clip_version, device='cpu',
+                                                jit=False)  # Must set jit=False for training
+        return clip_model
 
 
     def q_schedule(self, bs, low, high):
@@ -838,13 +883,13 @@ class ResidualTransformer(nn.Module):
         q_onehot = self.encode_quant(qids).float().to(x.device)
 
         q_emb = self.quant_emb(q_onehot).unsqueeze(0)  # (1, b, latent_dim)
-        cond = self.cond_emb(cond).unsqueeze(0)  # (1, b, latent_dim)
+        cond = self.cond_emb(cond).permute(1,0,2)  # (1, b, latent_dim)
 
         x = self.position_enc(x)
         xseq = torch.cat([cond, q_emb, x], dim=0)  # (seqlen+2, b, latent_dim)
 
-        padding_mask = torch.cat([torch.zeros_like(padding_mask[:, 0:2]), padding_mask], dim=1)  # (b, seqlen+2)
-        output = self.seqTransEncoder(xseq, src_key_padding_mask=padding_mask)[2:]  # (seqlen, b, e)
+        padding_mask = torch.cat([torch.zeros_like(padding_mask[:, 0:1].repeat(1, 51)), padding_mask], dim=1)  # (b, seqlen+2)
+        output = self.seqTransEncoder(xseq, src_key_padding_mask=padding_mask)[51:]  # (seqlen, b, e)
         logits = self.output_process(output)
         return logits
 
@@ -910,7 +955,9 @@ class ResidualTransformer(nn.Module):
         force_mask = False
         if self.cond_mode == 'text':
             with torch.no_grad():
-                cond_vector = self.encode_text(y)
+                enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(y)
+                x_motion_proj_emb = self.x_motion_proj_layer(x_motion_proj.reshape(*x_motion_proj.shape[:2], -1))
+                cond_vector = torch.cat((sen_emb, x_motion_proj_emb), dim=1)
         elif self.cond_mode == 'action':
             cond_vector = self.enc_action(y).to(device).float()
         elif self.cond_mode == 'uncond':
@@ -947,7 +994,9 @@ class ResidualTransformer(nn.Module):
 
         if self.cond_mode == 'text':
             with torch.no_grad():
-                cond_vector = self.encode_text(conds)
+                enc_text, texts_len_list, x_motion_proj, sen_emb = self.encode_text(conds)
+                x_motion_proj_emb = self.x_motion_proj_layer(x_motion_proj.reshape(*x_motion_proj.shape[:2], -1))
+                cond_vector = torch.cat((sen_emb, x_motion_proj_emb), dim=1)
         elif self.cond_mode == 'action':
             cond_vector = self.enc_action(conds).to(device)
         elif self.cond_mode == 'uncond':
