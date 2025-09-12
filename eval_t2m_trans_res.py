@@ -97,8 +97,6 @@ if __name__ == '__main__':
 
     dim_pose = 251 if opt.dataset_name == 'kit' else 263
 
-    z_config.init_diy_config()
-
     # out_dir = pjoin(opt.check)
     root_dir = pjoin(opt.checkpoints_dir, opt.dataset_name, opt.name)
     model_dir = pjoin(root_dir, 'model')
