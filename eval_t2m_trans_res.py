@@ -57,7 +57,7 @@ def load_trans_model(model_opt, which_model):
     # print(ckpt.keys())
     missing_keys, unexpected_keys = t2m_transformer.load_state_dict(ckpt[model_key], strict=False)
     assert len(unexpected_keys) == 0
-    assert all([k.startswith('clip_model.') for k in missing_keys])
+    assert all([k.startswith('clip_model') for k in missing_keys])
     print(f'Loading Mask Transformer {opt.name} from epoch {ckpt["ep"]}!')
     return t2m_transformer
 
@@ -83,11 +83,13 @@ def load_res_model(res_opt):
                       map_location=opt.device)
     missing_keys, unexpected_keys = res_transformer.load_state_dict(ckpt['res_transformer'], strict=False)
     assert len(unexpected_keys) == 0
-    assert all([k.startswith('clip_model.') for k in missing_keys])
+    assert all([k.startswith('clip_model') for k in missing_keys])
     print(f'Loading Residual Transformer {res_opt.name} from epoch {ckpt["ep"]}!')
     return res_transformer
 
 if __name__ == '__main__':
+    z_config.init_diy_config()
+
     parser = EvalT2MOptions()
     opt = parser.parse()
     fixseed(opt.seed)
